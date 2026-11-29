@@ -1,9 +1,11 @@
-import os, time, base64
+import os, time
 from flask import Flask, request, jsonify, render_template_string
-from openai import OpenAI
+from google import genai
+from google.genai import types
+from gtts import gTTS
 
 app = Flask(__name__)
-client = OpenAI(api_key=os.environ.get("OPENAI_API_KEY"))
+client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 os.makedirs("static/captures", exist_ok=True)
 
 STATE = {
@@ -80,7 +82,7 @@ HTML_PLAYER = """
 
         if (d.ping_id > lastPing) {
           lastPing = d.ping_id;
-          playChime(d.ping_mode === 'essay'); // 1 blip = MCQ, 2 blips = Essay
+          playChime(d.ping_mode === 'essay');
           status.innerText = "Photo received (" + d.ping_mode + ")! Solving...";
         }
         if (d.cmd_id > lastCmd) {
@@ -125,40 +127,34 @@ def upload():
 
     img_path = f"static/captures/q_{ts}.jpg"
     audio_path = f"static/captures/a_{ts}.mp3"
+    img_bytes = request.data
 
     with open(img_path, "wb") as f:
-        f.write(request.data)
-
-    with open(img_path, "rb") as f:
-        b64_img = base64.b64encode(f.read()).decode('utf-8')
+        f.write(img_bytes)
 
     prompt = (
-        "Read the multiple-choice question. Give ONLY the correct letter, the short answer, "
-        "and one 5-word obscure fact. Under 20 words total."
+        "Read the question in this image carefully. First, solve it step-by-step inside <scratchpad>...</scratchpad> tags "
+        "to double-check all calculations and grammar rules. Then, outside the tags, give ONLY the final answer letter, "
+        "the short answer, and one 5-word explanation under 20 words total."
         if mode == "mcq" else
-        "Read the essay prompt. Write a natural 3-sentence response in the requested language, "
-        "then dictate it slowly with punctuation so someone can write it down."
+        "Read the English or foreign-language essay prompt in this image. Write a natural, high-scoring 3-sentence response "
+        "in the requested language, then dictate it clearly with punctuation so someone can transcribe it."
     )
 
-    chat = client.chat.completions.create(
-        model="gpt-4o",
-        messages=[{
-            "role": "user",
-            "content": [
-                {"type": "text", "text": prompt},
-                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"}}
-            ]
-        }]
-    )
-    answer_text = chat.choices.message.content
 
-    speech = client.audio.speech.create(
-        model="tts-1",
-        voice="onyx",
-        speed=0.92 if mode == "essay" else 1.1,
-        input=answer_text
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=[
+            types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"),
+            prompt
+        ]
     )
-    speech.stream_to_file(audio_path)
+    answer_text = response.text.strip()
+    if "</scratchpad>" in answer_text:
+        answer_text = answer_text.split("</scratchpad>")[-1].strip()
+
+    tts = gTTS(text=answer_text, lang="en", slow=(mode == "essay"))
+    tts.save(audio_path)
 
     STATE["answer_id"] = ts
     STATE["audio_url"] = f"/{audio_path}"
