@@ -28,49 +28,62 @@ HTML_PLAYER = """
     body { background: #000; color: #eee; font-family: -apple-system, sans-serif; text-align: center; padding: 20px; }
     button { width: 95%; padding: 28px; margin: 12px 0; font-size: 20px; border-radius: 14px; border: none; background: #222; color: #fff; }
     button.arm { background: #0a84ff; font-weight: bold; }
-    #status { font-size: 14px; color: #888; margin-top: 15px; }
+    #status { font-size: 16px; color: #0f0; margin-top: 15px; word-wrap: break-word; }
   </style>
 </head>
 <body>
   <button class="arm" onclick="armSystem()">1. TAP TO ARM AUDIO</button>
+  <button onclick="replay()">REPLAY ANSWER</button>
   <button onclick="skip(-5)">REWIND 5 SEC</button>
   <button onclick="skip(5)">FORWARD 5 SEC</button>
   <p id="status">Tap blue button before putting phone in pocket</p>
-  <audio id="player" preload="auto"></audio>
+  <audio id="player" playsinline></audio>
 
   <script>
-    let lastPing = 0, lastAnswer = 0, lastCmd = 0, audioCtx = null;
+    let lastPing = 0, lastAnswer = 0, lastCmd = 0, audioCtx = null, currentAnswerUrl = "";
+    const SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
     const player = document.getElementById('player');
     const status = document.getElementById('status');
 
     function playChime(doubleBeep = false) {
       if (!audioCtx) return;
+      if (audioCtx.state === 'suspended') audioCtx.resume();
       const playTone = (delay) => {
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
         osc.frequency.value = 540;
-        gain.gain.value = 0.15;
+        gain.gain.value = 0.25;
         osc.connect(gain);
         gain.connect(audioCtx.destination);
         osc.start(audioCtx.currentTime + delay);
-        osc.stop(audioCtx.currentTime + delay + 0.08);
+        osc.stop(audioCtx.currentTime + delay + 0.09);
       };
       playTone(0);
-      if (doubleBeep) playTone(0.14);
+      if (doubleBeep) playTone(0.15);
     }
 
     function armSystem() {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       playChime(false);
-      player.src = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+      player.src = SILENT_WAV;
+      player.loop = true;
       player.play().then(() => {
-        status.innerText = "ARMED! Single-button controls active...";
-        setInterval(poll, 350);
+        status.innerText = "ARMED! Ready for photo...";
+        setInterval(poll, 400);
+      }).catch(err => {
+        status.innerText = "Audio blocked: " + err;
       });
     }
 
+    function replay() {
+      if (!currentAnswerUrl) return;
+      player.loop = false;
+      player.src = currentAnswerUrl + "?t=" + Date.now();
+      player.play();
+    }
+
     function skip(s) {
-      if (!player.src) return;
+      if (!currentAnswerUrl) return;
       player.currentTime = Math.max(0, Math.min(player.duration || 999, player.currentTime + s));
       player.play();
     }
@@ -92,9 +105,13 @@ HTML_PLAYER = """
         }
         if (d.answer_id > lastAnswer && d.audio_url) {
           lastAnswer = d.answer_id;
+          currentAnswerUrl = d.audio_url;
           status.innerText = "Answer: " + d.text;
-          player.src = d.audio_url + "?t=" + Date.now();
-          player.play();
+          player.loop = false;
+          player.src = currentAnswerUrl + "?t=" + Date.now();
+          player.play().catch(e => {
+            status.innerText = "Tap REPLAY (" + e + "): " + d.text;
+          });
         }
       } catch (e) {}
     }
@@ -102,6 +119,7 @@ HTML_PLAYER = """
 </body>
 </html>
 """
+
 
 @app.route('/')
 def index():
