@@ -33,92 +33,86 @@ HTML_PLAYER = """
 </head>
 <body>
   <button class="arm" onclick="armSystem()">1. TAP TO ARM AUDIO</button>
-  <button onclick="replay()">REPLAY ANSWER</button>
-  <button onclick="skip(-5)">REWIND 5 SEC</button>
-  <button onclick="skip(5)">FORWARD 5 SEC</button>
+  <button onclick="speakText(lastText, lastMode === 'essay')">REPLAY ANSWER</button>
+  <button onclick="speakText(lastText, lastMode === 'essay')">RESTART SPEECH</button>
   <p id="status">Tap blue button before putting phone in pocket</p>
-  <audio id="player" playsinline></audio>
 
   <script>
-    let lastPing = 0, lastAnswer = 0, lastCmd = 0, audioCtx = null, currentAnswerUrl = "";
-    const SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
-    const player = document.getElementById('player');
+    let lastPing = 0, lastAnswer = 0, lastCmd = 0, audioCtx = null, timer = null;
+    let lastText = "", lastMode = "mcq";
     const status = document.getElementById('status');
 
     function playChime(doubleBeep = false) {
-      if (!audioCtx) return;
-      if (audioCtx.state === 'suspended') audioCtx.resume();
-      const playTone = (delay) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.frequency.value = 540;
-        gain.gain.value = 0.25;
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start(audioCtx.currentTime + delay);
-        osc.stop(audioCtx.currentTime + delay + 0.09);
-      };
-      playTone(0);
-      if (doubleBeep) playTone(0.15);
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const playTone = (delay) => {
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.frequency.value = 540;
+          gain.gain.value = 0.3;
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(audioCtx.currentTime + delay);
+          osc.stop(audioCtx.currentTime + delay + 0.1);
+        };
+        playTone(0);
+        if (doubleBeep) playTone(0.16);
+      } catch (e) {}
+    }
+
+    function speakText(text, slow = false) {
+      if (!text) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.rate = slow ? 0.85 : 1.05;
+        window.speechSynthesis.speak(utter);
+      } catch (e) {
+        status.innerText = "Speech error: " + e;
+      }
     }
 
     function armSystem() {
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      status.innerText = "ARMED! Listening for uploads...";
       playChime(false);
-      player.src = SILENT_WAV;
-      player.loop = true;
-      player.play().then(() => {
-        status.innerText = "ARMED! Ready for photo...";
-        setInterval(poll, 400);
-      }).catch(err => {
-        status.innerText = "Audio blocked: " + err;
-      });
-    }
-
-    function replay() {
-      if (!currentAnswerUrl) return;
-      player.loop = false;
-      player.src = currentAnswerUrl + "?t=" + Date.now();
-      player.play();
-    }
-
-    function skip(s) {
-      if (!currentAnswerUrl) return;
-      player.currentTime = Math.max(0, Math.min(player.duration || 999, player.currentTime + s));
-      player.play();
+      speakText("Armed");
+      if (timer) clearInterval(timer);
+      timer = setInterval(poll, 400);
     }
 
     async function poll() {
       try {
-        const res = await fetch('/status');
+        const res = await fetch('/status?t=' + Date.now(), { cache: 'no-store' });
         const d = await res.json();
 
         if (d.ping_id > lastPing) {
           lastPing = d.ping_id;
+          lastMode = d.ping_mode;
           playChime(d.ping_mode === 'essay');
           status.innerText = "Photo received (" + d.ping_mode + ")! Solving...";
         }
         if (d.cmd_id > lastCmd) {
           lastCmd = d.cmd_id;
-          if (d.cmd === 'rewind') skip(-5);
-          if (d.cmd === 'forward') skip(5);
+          if (d.cmd === 'rewind' || d.cmd === 'forward') {
+            speakText(lastText, lastMode === 'essay');
+          }
         }
-        if (d.answer_id > lastAnswer && d.audio_url) {
+        if (d.answer_id > lastAnswer && d.text) {
           lastAnswer = d.answer_id;
-          currentAnswerUrl = d.audio_url;
+          lastText = d.text;
           status.innerText = "Answer: " + d.text;
-          player.loop = false;
-          player.src = currentAnswerUrl + "?t=" + Date.now();
-          player.play().catch(e => {
-            status.innerText = "Tap REPLAY (" + e + "): " + d.text;
-          });
+          speakText(d.text, d.ping_mode === 'essay');
         }
-      } catch (e) {}
+      } catch (e) {
+        status.innerText = "Poll error: " + e;
+      }
     }
   </script>
 </body>
 </html>
 """
+
 
 
 @app.route('/')
