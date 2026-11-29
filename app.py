@@ -2,7 +2,6 @@ import os, time
 from flask import Flask, request, jsonify, render_template_string
 from google import genai
 from google.genai import types
-from gtts import gTTS
 
 app = Flask(__name__)
 client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
@@ -12,7 +11,6 @@ STATE = {
     "ping_id": 0,
     "ping_mode": "mcq",
     "answer_id": 0,
-    "audio_url": "",
     "text": "Waiting...",
     "cmd_id": 0,
     "cmd": ""
@@ -34,7 +32,6 @@ HTML_PLAYER = """
 <body>
   <button class="arm" onclick="armSystem()">1. TAP TO ARM AUDIO</button>
   <button onclick="speakText(lastText, lastMode === 'essay')">REPLAY ANSWER</button>
-  <button onclick="speakText(lastText, lastMode === 'essay')">RESTART SPEECH</button>
   <p id="status">Tap blue button before putting phone in pocket</p>
 
   <script>
@@ -113,8 +110,6 @@ HTML_PLAYER = """
 </html>
 """
 
-
-
 @app.route('/')
 def index():
     return render_template_string(HTML_PLAYER)
@@ -136,24 +131,21 @@ def upload():
     ts = int(time.time() * 1000)
     STATE["ping_id"] = ts
     STATE["ping_mode"] = mode
-
-    img_path = f"static/captures/q_{ts}.jpg"
-    audio_path = f"static/captures/a_{ts}.mp3"
     img_bytes = request.data
 
-    with open(img_path, "wb") as f:
+    with open(f"static/captures/q_{ts}.jpg", "wb") as f:
         f.write(img_bytes)
 
     prompt = (
         "Read the question in this image carefully. First, solve it step-by-step inside <scratchpad>...</scratchpad> tags "
         "to double-check all calculations and grammar rules. Then, outside the tags, write ONLY the spoken answer "
         "in plain English words with ZERO LaTeX, ZERO dollar signs, and ZERO math symbols (for example, write 'w over 5t minus 3' "
-        "instead of fractions or symbols). Give ONLY the final answer letter, the spoken short answer, and one 5-word explanation under 20 words total."
+        "instead of fractions or symbols). Repeat the answer letter (if not multiple choice the number answer) clearly using this exact format: "
+        "'[Letter]. Again, [Letter]: [spoken short answer]. [5-word explanation]. Final answer: [Letter].' Keep it under 25 words total."
         if mode == "mcq" else
         "Read the English or foreign-language essay prompt in this image. Write a natural, high-scoring 3-sentence response "
         "in the requested language with ZERO markdown or special symbols, then dictate it clearly with punctuation."
     )
-
 
     try:
         response = client.models.generate_content(
@@ -169,12 +161,9 @@ def upload():
     answer_text = response.text.strip()
     if "</scratchpad>" in answer_text:
         answer_text = answer_text.split("</scratchpad>")[-1].strip()
-
-    tts = gTTS(text=answer_text, lang="en", slow=(mode == "essay"))
-    tts.save(audio_path)
+    answer_text = answer_text.replace("$", "").replace("\\", "")
 
     STATE["answer_id"] = ts
-    STATE["audio_url"] = f"/{audio_path}"
     STATE["text"] = answer_text
     return "OK", 200
 
