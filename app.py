@@ -146,12 +146,14 @@ def upload():
 
     prompt = (
         "Read the question in this image carefully. First, solve it step-by-step inside <scratchpad>...</scratchpad> tags "
-        "to double-check all calculations and grammar rules. Then, outside the tags, give ONLY the final answer letter, "
-        "the short answer, and one 5-word explanation under 20 words total."
+        "to double-check all calculations and grammar rules. Then, outside the tags, write ONLY the spoken answer "
+        "in plain English words with ZERO LaTeX, ZERO dollar signs, and ZERO math symbols (for example, write 'w over 5t minus 3' "
+        "instead of fractions or symbols). Give ONLY the final answer letter, the spoken short answer, and one 5-word explanation under 20 words total."
         if mode == "mcq" else
         "Read the English or foreign-language essay prompt in this image. Write a natural, high-scoring 3-sentence response "
-        "in the requested language, then dictate it clearly with punctuation so someone can transcribe it."
+        "in the requested language with ZERO markdown or special symbols, then dictate it clearly with punctuation."
     )
+
 
     try:
         response = client.models.generate_content(
