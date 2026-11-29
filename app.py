@@ -142,16 +142,17 @@ def upload():
     )
 
 
-    try:
-        response = client.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=[types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"), prompt]
-        )
-    except Exception:
-        response = client.models.generate_content(
-            model="gemini-2.5-flash-lite",
-            contents=[types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"), prompt]
-        )
+     try:
+     response = client.models.generate_content(
+         model="gemini-2.5-flash",
+         contents=[types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"), prompt]
+     )
+     except Exception:
+     response = client.models.generate_content(
+         model="gemini-3.5-flash-lite",
+         contents=[types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"), prompt]
+     )
+
 
     answer_text = response.text.strip()
     if "</scratchpad>" in answer_text:
