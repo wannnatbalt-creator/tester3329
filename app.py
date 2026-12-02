@@ -232,7 +232,7 @@ def control():
 def process_image(img_bytes, img_path, ts, active_prompt):
     global Q_COUNTER
     response = None
-    for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"]:
+    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"]:
         try:
             response = client.models.generate_content(
                 model=model_name,
