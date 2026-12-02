@@ -143,7 +143,7 @@ HTML_PLAYER = """
     function armSystem() {
       status.innerText = "ARMED! Mode 1 active...";
       playChime(1, 540, 0);
-      speakText("Armed. Mode 1, describe scene");
+      speakText("Armed. Mode 1, MCQ");
       if (timer) clearInterval(timer);
       timer = setInterval(poll, 350);
       setInterval(() => { playChime(1, 30, 0); }, 25000);
@@ -232,16 +232,22 @@ def control():
 def process_image(img_bytes, img_path, ts, active_prompt):
     global Q_COUNTER
     response = None
-    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"]:
+        for model_name in ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"]:
+        t0 = time.time()
         try:
             response = client.models.generate_content(
                 model=model_name,
-                contents=[types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"), active_prompt["text"]]
+                contents=[types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"), active_prompt["text"]],
+                config=types.GenerateContentConfig(
+                    http_options=types.HttpOptions(timeout=15000)   # 15 seconds, in milliseconds
+                )
             )
+            print(f"{model_name} OK in {time.time() - t0:.1f}s", flush=True)
             break
-        except Exception:
+        except Exception as e:
+            print(f"{model_name} failed after {time.time() - t0:.1f}s: {e}", flush=True)
             time.sleep(0.8)
-
+            
     if response is None:
         answer_text = "Sorry, the model is busy. Try again."
     else:
