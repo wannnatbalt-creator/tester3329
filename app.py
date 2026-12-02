@@ -143,7 +143,7 @@ HTML_PLAYER = """
     function armSystem() {
       status.innerText = "ARMED! Mode 1 active...";
       playChime(1, 540, 0);
-      speakText("Armed. Mode 1, describe scene");
+      speakText("Armed. Mode 1, MCQ");
       if (timer) clearInterval(timer);
       timer = setInterval(poll, 350);
       setInterval(() => { playChime(1, 30, 0); }, 25000);
