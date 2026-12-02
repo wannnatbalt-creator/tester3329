@@ -239,9 +239,10 @@ def process_image(img_bytes, img_path, ts, active_prompt):
                 contents=[types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"), active_prompt["text"]]
             )
             break
-        except Exception:
+        except Exception as e:
+            print(f"Model {model_name} failed: {e}", flush=True)
             time.sleep(0.8)
-
+            
     if response is None:
         answer_text = "Sorry, the model is busy. Try again."
     else:
