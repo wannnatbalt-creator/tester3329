@@ -1,39 +1,39 @@
-import os, glob, time
+import os, glob, time, threading, hmac
 from flask import Flask, request, jsonify, render_template_string
 from google import genai
 from google.genai import types
 
 app = Flask(__name__)
 client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
+APP_KEY = os.environ.get("APP_KEY", "")
 os.makedirs("static/captures", exist_ok=True)
 
 PROMPTS = {
     1: {
-        "name": "Prompt 1, Multiple Choice",
+        "name": "Mode 1, Describe scene",
         "slow": False,
         "text": (
-            "Read the question in this image carefully. First, solve it step-by-step inside <scratchpad>...</scratchpad> tags "
-            "to double-check all calculations and grammar rules. Then, outside the tags, write ONLY the spoken answer "
-            "in plain English words with ZERO LaTeX, ZERO dollar signs, and ZERO math symbols (for example, write 'w over 5t minus 3' "
-            "instead of fractions or symbols). Repeat the answer letter clearly using this exact format: "
-            "'[Letter]. Again, [Letter]: [spoken short answer]. [5-word explanation]. Final answer: [Letter].' Keep it under 25 words total."
+            "Describe what is in this image in one or two short sentences, as if telling someone who cannot see it. "
+            "Mention the most important objects, people, and any obvious hazards. "
+            "Use plain spoken English with no markdown, no symbols, and no lists. Keep it under 40 words."
         )
     },
     2: {
-        "name": "Prompt 2, Step by Step Math",
-        "slow": False,
+        "name": "Mode 2, Read text aloud",
+        "slow": True,
         "text": (
-            "Read the math or science problem in this image carefully. First, verify every step inside <scratchpad>...</scratchpad> tags. "
-            "Then, outside the tags, explain the solution concisely in plain spoken English words with ZERO LaTeX, ZERO dollar signs, "
-            "and ZERO math symbols so it reads naturally aloud. Give the key steps and state the final answer twice at the end. Keep under 55 words."
+            "Read any text visible in this image aloud, in natural reading order. "
+            "If it is a sign, label, menu, or document, say what it is first, then read the key text. "
+            "If there is no readable text, say so. Use plain spoken English with no markdown or symbols. Keep it under 60 words."
         )
     },
     3: {
-        "name": "Prompt 3, Essay Dictation",
+        "name": "Mode 3, Translate text",
         "slow": True,
         "text": (
-            "Read the English or foreign-language essay prompt in this image. Write a natural, high-scoring 3-sentence response "
-            "in the requested language with ZERO markdown or special symbols, then dictate it clearly with spoken punctuation."
+            "Find any foreign-language text in this image and translate it into English. "
+            "Say the language first, then the translation. If the text is already English, just read it. "
+            "Use plain spoken English with no markdown or symbols. Keep it under 60 words."
         )
     }
 }
@@ -47,6 +47,12 @@ STATE = {
     "cmd": "",
     "history": []
 }
+SEEN_IDS = []
+LOCK = threading.Lock()
+
+def authorized():
+    supplied = request.headers.get("X-Auth") or request.args.get("key", "")
+    return bool(APP_KEY) and hmac.compare_digest(supplied, APP_KEY)
 
 HTML_PLAYER = """
 <!DOCTYPE html>
@@ -65,14 +71,15 @@ HTML_PLAYER = """
 </head>
 <body>
   <button class="arm" onclick="armSystem()">1. TAP TO ARM AUDIO</button>
-  <button class="prompt" onclick="sendManualCmd('next_prompt')">SWITCH PROMPT (1 / 2 / 3)</button>
+  <button class="prompt" onclick="sendManualCmd('next_prompt')">SWITCH MODE (1 / 2 / 3)</button>
   <button onclick="replayCurrent()">REPLAY CURRENT</button>
   <button onclick="cycleHistory(-1)">PREVIOUS ANSWER (-1)</button>
   <button onclick="cycleHistory(1)">NEXT ANSWER (+1)</button>
-  <button class="danger" onclick="sendManualCmd('clear_confirm')">DELETE ALL SAVED</button>
-  <p id="status">Tap blue button before putting phone in pocket</p>
+  <button class="danger" onclick="sendManualCmd('clear_confirm')">CLEAR HISTORY</button>
+  <p id="status">Open this page with ?key=YOUR_KEY, then tap the blue button</p>
 
   <script>
+    const KEY = new URLSearchParams(location.search).get('key') || '';
     let lastPing = 0, lastAnswer = 0, lastCmd = 0, audioCtx = null, timer = null;
     let historyList = [], currentIndex = -1;
     const status = document.getElementById('status');
@@ -113,7 +120,7 @@ HTML_PLAYER = """
       }
       const item = historyList[currentIndex];
       status.innerText = "Playing #" + item.num + " of " + historyList.length + ": " + item.text;
-      speakText("Question " + item.num + ". " + item.text, item.slow);
+      speakText("Capture " + item.num + ". " + item.text, item.slow);
     }
 
     function cycleHistory(step) {
@@ -127,13 +134,13 @@ HTML_PLAYER = """
     }
 
     async function sendManualCmd(cmd) {
-      await fetch('/control?cmd=' + cmd, { method: 'POST' });
+      await fetch('/control?cmd=' + cmd + '&key=' + encodeURIComponent(KEY), { method: 'POST' });
     }
 
     function armSystem() {
-      status.innerText = "ARMED! 2-Button Controls Active (Prompt 1)...";
+      status.innerText = "ARMED! Mode 1 active...";
       playChime(1, 540, 0);
-      speakText("Armed. Prompt 1");
+      speakText("Armed. Mode 1, describe scene");
       if (timer) clearInterval(timer);
       timer = setInterval(poll, 350);
       setInterval(() => { playChime(1, 30, 0); }, 25000);
@@ -141,14 +148,15 @@ HTML_PLAYER = """
 
     async function poll() {
       try {
-        const res = await fetch('/status?t=' + Date.now(), { cache: 'no-store' });
+        const res = await fetch('/status?t=' + Date.now() + '&key=' + encodeURIComponent(KEY), { cache: 'no-store' });
+        if (res.status === 401) { status.innerText = "Bad or missing key"; return; }
         const d = await res.json();
         if (d.history) historyList = d.history;
 
         if (d.ping_id > lastPing) {
           lastPing = d.ping_id;
           playChime(1, 540, 0);
-          status.innerText = "Photo received (Prompt " + d.prompt_idx + ")! Solving...";
+          status.innerText = "Photo received (Mode " + d.prompt_idx + ")! Processing...";
         }
         if (d.cmd_id > lastCmd) {
           lastCmd = d.cmd_id;
@@ -162,15 +170,15 @@ HTML_PLAYER = """
           }
           if (d.cmd === 'clear_arm') {
             playChime(2, 480, 0);
-            status.innerText = "CONFIRM DELETE: Quick tap both buttons now!";
-            speakText("Confirm delete. Tap both buttons to erase all.");
+            status.innerText = "CONFIRM CLEAR: quick tap both buttons now";
+            speakText("Confirm clear. Tap both buttons to erase history.");
           }
           if (d.cmd === 'clear_confirm') {
             historyList = [];
             currentIndex = -1;
             playChime(3, 600, -120);
-            status.innerText = "All saved answers deleted.";
-            speakText("All deleted");
+            status.innerText = "History cleared.";
+            speakText("History cleared");
           }
         }
         if (d.answer_id > lastAnswer && historyList.length > 0) {
@@ -193,67 +201,94 @@ def index():
 
 @app.route('/status')
 def status():
+    if not authorized():
+        return "Unauthorized", 401
     return jsonify(STATE)
 
 @app.route('/control', methods=['POST'])
 def control():
+    if not authorized():
+        return "Unauthorized", 401
     cmd = request.args.get('cmd', '')
-    if cmd == 'next_prompt':
-        STATE["prompt_idx"] = (STATE["prompt_idx"] % 3) + 1
-        STATE["text"] = PROMPTS[STATE["prompt_idx"]]["name"]
-    elif cmd == 'clear_confirm':
-        STATE["history"] = []
-        STATE["text"] = "All deleted"
-        for f in glob.glob("static/captures/*"):
-            try:
-                os.remove(f)
-            except Exception:
-                pass
-    STATE["cmd_id"] = int(time.time() * 1000)
-    STATE["cmd"] = cmd
+    with LOCK:
+        if cmd == 'next_prompt':
+            STATE["prompt_idx"] = (STATE["prompt_idx"] % 3) + 1
+            STATE["text"] = PROMPTS[STATE["prompt_idx"]]["name"]
+        elif cmd == 'clear_confirm':
+            STATE["history"] = []
+            STATE["text"] = "History cleared"
+            for f in glob.glob("static/captures/*"):
+                try:
+                    os.remove(f)
+                except Exception:
+                    pass
+        STATE["cmd_id"] = int(time.time() * 1000)
+        STATE["cmd"] = cmd
     return "OK", 200
 
-@app.route('/upload', methods=['POST'])
-def upload():
-    ts = int(time.time() * 1000)
-    STATE["ping_id"] = ts
-    img_bytes = request.data
-    img_path = f"static/captures/q_{ts}.jpg"
-
-    with open(img_path, "wb") as f:
-        f.write(img_bytes)
-
-    active_prompt = PROMPTS[STATE["prompt_idx"]]
-    prompt_text = active_prompt["text"]
-
+def process_image(img_bytes, img_path, ts, active_prompt):
     response = None
-    for model_name in ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-pro", "gemini-2.5-flash"]:
+    for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"]:
         try:
             response = client.models.generate_content(
                 model=model_name,
-                contents=[types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"), prompt_text]
+                contents=[types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"), active_prompt["text"]]
             )
             break
         except Exception:
             time.sleep(0.8)
 
     if response is None:
-        return "ERROR: Models busy", 503
+        answer_text = "Sorry, the model is busy. Try again."
+    else:
+        answer_text = (response.text or "").strip()
+        if "</scratchpad>" in answer_text:
+            answer_text = answer_text.split("</scratchpad>")[-1].strip()
+        answer_text = answer_text.replace("$", "").replace("\\", "").replace("*", "")
+        if not answer_text:
+            answer_text = "I could not make anything out in that photo."
 
-    answer_text = response.text.strip()
-    if "</scratchpad>" in answer_text:
-        answer_text = answer_text.split("</scratchpad>")[-1].strip()
-    answer_text = answer_text.replace("$", "").replace("\\", "")
+    with LOCK:
+        STATE["history"].append({
+            "num": len(STATE["history"]) + 1,
+            "text": answer_text,
+            "slow": active_prompt["slow"],
+            "img": img_path
+        })
+        STATE["answer_id"] = ts
+        STATE["text"] = answer_text
 
-    q_num = len(STATE["history"]) + 1
-    STATE["history"].append({
-        "num": q_num,
-        "text": answer_text,
-        "slow": active_prompt["slow"],
-        "img": img_path
-    })
-    STATE["answer_id"] = ts
-    STATE["text"] = answer_text
+@app.route('/upload', methods=['POST'])
+def upload():
+    if not authorized():
+        return "Unauthorized", 401
+
+    photo_id = request.headers.get("X-Photo-Id", "")
+    with LOCK:
+        if photo_id and photo_id in SEEN_IDS:
+            return "OK", 200            # duplicate retry, already handled
+        if photo_id:
+            SEEN_IDS.append(photo_id)
+            del SEEN_IDS[:-50]
+        active_prompt = PROMPTS[STATE["prompt_idx"]]
+
+    ts = int(time.time() * 1000)
+    img_bytes = request.data
+    if not img_bytes:
+        return "Empty body", 400
+
+    img_path = f"static/captures/q_{ts}.jpg"
+    with open(img_path, "wb") as f:
+        f.write(img_bytes)
+
+    with LOCK:
+        STATE["ping_id"] = ts
+
+    threading.Thread(
+        target=process_image,
+        args=(img_bytes, img_path, ts, active_prompt),
+        daemon=True
+    ).start()
     return "OK", 200
 
 if __name__ == '__main__':
