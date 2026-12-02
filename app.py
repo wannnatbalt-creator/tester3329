@@ -10,31 +10,30 @@ os.makedirs("static/captures", exist_ok=True)
 
 PROMPTS = {
     1: {
-        "name": "Mode 1, MCQ",
+        "name": "Mode 1, Describe scene",
         "slow": False,
         "text": (
-            "Read the question in this image carefully. First, solve it step-by-step inside <scratchpad>...</scratchpad> tags "
-            "to double-check all calculations and grammar rules. Then, outside the tags, write ONLY the spoken answer "
-            "in plain English words with ZERO LaTeX, ZERO dollar signs, and ZERO math symbols (for example, write 'w over 5t minus 3' "
-            "instead of fractions or symbols). Repeat the answer letter clearly using this exact format: "
-            "'[Letter]. Again, [Letter]: [spoken short answer]. [5-word explanation]. Final answer: [Letter].' Keep it under 25 words total."
+            "Describe what is in this image in one or two short sentences, as if telling someone who cannot see it. "
+            "Mention the most important objects, people, and any obvious hazards. "
+            "Use plain spoken English with no markdown, no symbols, and no lists. Keep it under 40 words."
         )
     },
     2: {
-        "name": "Mode 2, Step by Step Math",
+        "name": "Mode 2, Read text aloud",
         "slow": True,
         "text": (
             "Read any text visible in this image aloud, in natural reading order. "
             "If it is a sign, label, menu, or document, say what it is first, then read the key text. "
-            "If there is no readable text, say so. Use plain spoken English with no markdown or symbols. Keep it under 125 words."
+            "If there is no readable text, say so. Use plain spoken English with no markdown or symbols. Keep it under 60 words."
         )
     },
     3: {
-        "name": "Mode 3, Essay",
+        "name": "Mode 3, Translate text",
         "slow": True,
         "text": (
-            "Read the English or foreign-language essay prompt in this image. Write a natural, high-scoring 4-sentence response "
-            "in the requested language with ZERO markdown or special symbols, then dictate it clearly with spoken punctuation."
+            "Find any foreign-language text in this image and translate it into English. "
+            "Say the language first, then the translation. If the text is already English, just read it. "
+            "Use plain spoken English with no markdown or symbols. Keep it under 60 words."
         )
     }
 }
@@ -50,8 +49,6 @@ STATE = {
 }
 SEEN_IDS = []
 LOCK = threading.Lock()
-MAX_KEEP = 50
-Q_COUNTER = 0
 
 def authorized():
     supplied = request.headers.get("X-Auth") or request.args.get("key", "")
@@ -143,7 +140,7 @@ HTML_PLAYER = """
     function armSystem() {
       status.innerText = "ARMED! Mode 1 active...";
       playChime(1, 540, 0);
-      speakText("Armed. Mode 1, MCQ");
+      speakText("Armed. Mode 1, describe scene");
       if (timer) clearInterval(timer);
       timer = setInterval(poll, 350);
       setInterval(() => { playChime(1, 30, 0); }, 25000);
@@ -230,19 +227,17 @@ def control():
     return "OK", 200
 
 def process_image(img_bytes, img_path, ts, active_prompt):
-    global Q_COUNTER
     response = None
-    for model_name in ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"]:
+    for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"]:
         try:
             response = client.models.generate_content(
                 model=model_name,
                 contents=[types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg"), active_prompt["text"]]
             )
             break
-        except Exception as e:
-            print(f"Model {model_name} failed: {e}", flush=True)
+        except Exception:
             time.sleep(0.8)
-            
+
     if response is None:
         answer_text = "Sorry, the model is busy. Try again."
     else:
@@ -254,19 +249,12 @@ def process_image(img_bytes, img_path, ts, active_prompt):
             answer_text = "I could not make anything out in that photo."
 
     with LOCK:
-        Q_COUNTER += 1
         STATE["history"].append({
-            "num": Q_COUNTER,
+            "num": len(STATE["history"]) + 1,
             "text": answer_text,
             "slow": active_prompt["slow"],
             "img": img_path
         })
-        while len(STATE["history"]) > MAX_KEEP:
-            old = STATE["history"].pop(0)
-            try:
-                os.remove(old["img"])
-            except Exception:
-                pass
         STATE["answer_id"] = ts
         STATE["text"] = answer_text
 
