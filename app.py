@@ -10,30 +10,31 @@ os.makedirs("static/captures", exist_ok=True)
 
 PROMPTS = {
     1: {
-        "name": "Mode 1, Describe scene",
+        "name": "Mode 1, MCQ",
         "slow": False,
         "text": (
-            "Describe what is in this image in one or two short sentences, as if telling someone who cannot see it. "
-            "Mention the most important objects, people, and any obvious hazards. "
-            "Use plain spoken English with no markdown, no symbols, and no lists. Keep it under 40 words."
+            "Read the question in this image carefully. First, solve it step-by-step inside <scratchpad>...</scratchpad> tags "
+            "to double-check all calculations and grammar rules. Then, outside the tags, write ONLY the spoken answer "
+            "in plain English words with ZERO LaTeX, ZERO dollar signs, and ZERO math symbols (for example, write 'w over 5t minus 3' "
+            "instead of fractions or symbols). Repeat the answer letter clearly using this exact format: "
+            "'[Letter]. Again, [Letter]: [spoken short answer]. [5-word explanation]. Final answer: [Letter].' Keep it under 25 words total."
         )
     },
     2: {
-        "name": "Mode 2, Read text aloud",
+        "name": "Mode 2, Step by Step Math",
         "slow": True,
         "text": (
             "Read any text visible in this image aloud, in natural reading order. "
             "If it is a sign, label, menu, or document, say what it is first, then read the key text. "
-            "If there is no readable text, say so. Use plain spoken English with no markdown or symbols. Keep it under 60 words."
+            "If there is no readable text, say so. Use plain spoken English with no markdown or symbols. Keep it under 125 words."
         )
     },
     3: {
-        "name": "Mode 3, Translate text",
+        "name": "Mode 3, Essay",
         "slow": True,
         "text": (
-            "Find any foreign-language text in this image and translate it into English. "
-            "Say the language first, then the translation. If the text is already English, just read it. "
-            "Use plain spoken English with no markdown or symbols. Keep it under 60 words."
+            "Read the English or foreign-language essay prompt in this image. Write a natural, high-scoring 4-sentence response "
+            "in the requested language with ZERO markdown or special symbols, then dictate it clearly with spoken punctuation."
         )
     }
 }
@@ -49,6 +50,8 @@ STATE = {
 }
 SEEN_IDS = []
 LOCK = threading.Lock()
+MAX_KEEP = 50
+Q_COUNTER = 0
 
 def authorized():
     supplied = request.headers.get("X-Auth") or request.args.get("key", "")
@@ -227,6 +230,7 @@ def control():
     return "OK", 200
 
 def process_image(img_bytes, img_path, ts, active_prompt):
+    global Q_COUNTER
     response = None
     for model_name in ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"]:
         try:
@@ -249,12 +253,19 @@ def process_image(img_bytes, img_path, ts, active_prompt):
             answer_text = "I could not make anything out in that photo."
 
     with LOCK:
+        Q_COUNTER += 1
         STATE["history"].append({
-            "num": len(STATE["history"]) + 1,
+            "num": Q_COUNTER,
             "text": answer_text,
             "slow": active_prompt["slow"],
             "img": img_path
         })
+        while len(STATE["history"]) > MAX_KEEP:
+            old = STATE["history"].pop(0)
+            try:
+                os.remove(old["img"])
+            except Exception:
+                pass
         STATE["answer_id"] = ts
         STATE["text"] = answer_text
 
