@@ -80,12 +80,55 @@ HTML_PLAYER = """
   <button onclick="cycleHistory(1)">NEXT ANSWER (+1)</button>
   <button class="danger" onclick="sendManualCmd('clear_confirm')">CLEAR HISTORY</button>
   <p id="status">Open this page with ?key=YOUR_KEY, then tap the blue button</p>
+  <video id="cam" autoplay playsinline muted style="width:95%;border-radius:14px;margin-top:8px"></video>
+  <canvas id="snap" style="display:none"></canvas>
 
   <script>
     const KEY = new URLSearchParams(location.search).get('key') || '';
     let lastPing = 0, lastAnswer = 0, lastCmd = 0, audioCtx = null, timer = null;
     let historyList = [], currentIndex = -1;
     const status = document.getElementById('status');
+
+
+    let camStream = null, wakeLock = null, firstPoll = true;
+
+    async function startCamera() {
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+          audio: false
+        });
+        const v = document.getElementById('cam');
+        v.srcObject = camStream;
+        await v.play();
+      } catch (e) {
+        status.innerText = "Camera error: " + e;
+      }
+      try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+    }
+
+    async function captureFromPhone() {
+      const v = document.getElementById('cam');
+      if (!camStream || !v.videoWidth) { speakText("Camera not ready"); return; }
+      const scale = Math.min(1, 1600 / v.videoWidth);
+      const c = document.getElementById('snap');
+      c.width = Math.round(v.videoWidth * scale);
+      c.height = Math.round(v.videoHeight * scale);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+      const id = Date.now() + '-' + Math.floor(Math.random() * 1e6);
+      try {
+        const res = await fetch('/upload?key=' + encodeURIComponent(KEY), {
+          method: 'POST',
+          headers: { 'Content-Type': 'image/jpeg', 'X-Photo-Id': id },
+          body: blob
+        });
+        if (!res.ok) status.innerText = "Upload failed: " + res.status;
+      } catch (e) {
+        status.innerText = "Upload error: " + e;
+      }
+    }
+    
 
     function playChime(count = 1, freq = 540, stepFreq = 0) {
       try {
@@ -140,7 +183,8 @@ HTML_PLAYER = """
       await fetch('/control?cmd=' + cmd + '&key=' + encodeURIComponent(KEY), { method: 'POST' });
     }
 
-    function armSystem() {
+    function armSystem() {    
+      startCamera();
       status.innerText = "ARMED! Mode 1 active...";
       playChime(1, 540, 0);
       speakText("Armed. Mode 1, MCQ");
@@ -155,7 +199,7 @@ HTML_PLAYER = """
         if (res.status === 401) { status.innerText = "Bad or missing key"; return; }
         const d = await res.json();
         if (d.history) historyList = d.history;
-
+        if (firstPoll) { lastCmd = d.cmd_id; firstPoll = false; }
         if (d.ping_id > lastPing) {
           lastPing = d.ping_id;
           playChime(1, 540, 0);
@@ -163,6 +207,7 @@ HTML_PLAYER = """
         }
         if (d.cmd_id > lastCmd) {
           lastCmd = d.cmd_id;
+          if (d.cmd === 'capture') captureFromPhone();
           if (d.cmd === 'replay') replayCurrent();
           if (d.cmd === 'prev') cycleHistory(-1);
           if (d.cmd === 'next') cycleHistory(1);
